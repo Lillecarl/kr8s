@@ -433,6 +433,51 @@ async def test_api_resources_skips_unserved_group_version() -> None:
     assert not [r for r in resources if r["version"] == "unserved.kr8s.org/v1"]
 
 
+async def test_api_resources_skips_unavailable_aggregated_api() -> None:
+    api = await kr8s.asyncio.api()
+    group_version = "unavailable.kr8s.org/v1"
+    # An APIService whose Service does not exist: the aggregator lists its
+    # group in /apis and answers 503 for it, as for an extension API server
+    # that is still starting.
+    APIService = new_class(
+        "APIService.apiregistration.k8s.io/v1", namespaced=False, asyncio=True
+    )
+    service = await APIService(
+        {
+            "metadata": {"name": "v1.unavailable.kr8s.org"},
+            "spec": {
+                "group": "unavailable.kr8s.org",
+                "version": "v1",
+                "service": {"name": "absent", "namespace": "default"},
+                "insecureSkipTLSVerify": True,
+                "groupPriorityMinimum": 1000,
+                "versionPriority": 15,
+            },
+        }
+    )
+    await service.create()
+    try:
+        with anyio.fail_after(60):
+            while True:
+                try:
+                    async with api.call_api(
+                        method="GET", version="", base="/apis", url=group_version
+                    ):
+                        pass
+                except kr8s.ServerError as e:
+                    if e.response is not None and e.response.status_code == 503:
+                        break
+                await anyio.sleep(0.5)
+
+        resources = await api.async_api_resources_uncached()
+    finally:
+        await service.delete()
+
+    names = [r["name"] for r in resources]
+    assert "deployments" in names
+    assert not [r for r in resources if r["version"] == group_version]
+
+
 async def test_ns(ns) -> None:
     api = await kr8s.asyncio.api(namespace=ns)
     assert ns == api.namespace
