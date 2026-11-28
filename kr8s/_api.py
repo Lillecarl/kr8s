@@ -729,8 +729,12 @@ class Api:
                 except ServerError as e:
                     # A CustomResourceDefinition that was just created is listed
                     # in /apis for a few seconds before its group version is
-                    # served. client-go skips such a group too.
-                    if e.response is not None and e.response.status_code == 404:
+                    # served (404). An aggregated API whose backend is not
+                    # ready is listed and answers 503. client-go skips both.
+                    if e.response is not None and e.response.status_code in (
+                        404,
+                        503,
+                    ):
                         continue
                     raise
                 resources.extend(
