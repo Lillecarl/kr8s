@@ -309,9 +309,11 @@ class Api:
                     ) from e
                 raise
             except httpx.HTTPStatusError as e:
-                # If we get a 401 or 403 our credentials may have expired so we
-                # reauthenticate and try again a few times before giving up.
-                if e.response.status_code in (401, 403) and auth_attempts < 3:
+                # A 401 may be expired credentials, so reauthenticate and try
+                # again a few times. Not a 403, as client-go: it is an answer
+                # (RBAC, an admission webhook), and the new session would close
+                # the requests other tasks have in flight on this one.
+                if e.response.status_code == 401 and auth_attempts < 3:
                     logger.debug(
                         f"Unauthorized {e.response.status_code} error, reauthenticating attempt {auth_attempts}"
                     )
