@@ -138,7 +138,8 @@ class Api:
         self._kubeconfig = kwargs.get("kubeconfig")
         self._serviceaccount = kwargs.get("serviceaccount")
         self._session: httpx.AsyncClient | None = None
-        self._timeout = None
+        # Set before the first `await`, whose `/version` request uses it too.
+        self._timeout = kwargs.get("timeout")
         self.field_manager = kwargs.get(
             "field_manager", None
         )  # used in Server Side Apply

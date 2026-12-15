@@ -231,6 +231,7 @@ def api(
     context: str | None = None,
     *,
     field_manager: str | None = None,
+    timeout: float | None = None,
 ) -> Api:
     """Create a :class:`kr8s.Api` object for interacting with the Kubernetes API.
 
@@ -243,6 +244,8 @@ def api(
         namespace: The namespace to use
         context: The context to use
         field_manager: The field manager to use for server-side apply
+        timeout: Seconds before a request gives up, for the connect, read, write
+            and pool phases. ``None`` waits for ever. Watches always wait for ever.
 
     Returns:
         The API object
@@ -259,6 +262,7 @@ def api(
         namespace=namespace,
         context=context,
         field_manager=field_manager,
+        timeout=timeout,
         _asyncio=False,
     )
     assert isinstance(ret, Api)
