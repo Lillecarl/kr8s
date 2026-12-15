@@ -44,6 +44,11 @@ if sys.version_info < (3, 11):
 
 # The methods the API server records a field manager for.
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH"})
+# A transport error on one of these is retried, as client-go retries a GET:
+# the request read nothing on the server, so sending it again is safe.
+_RETRIED_METHODS = frozenset({"GET", "HEAD"})
+TRANSPORT_RETRIES = 3
+"""Attempts after the first, for a GET or HEAD whose connection failed."""
 ALL = "all"
 logger = logging.getLogger(__name__)
 _HTTPX_WS_VERSION = parse_version(metadata_version("httpx-ws"))
@@ -256,7 +261,11 @@ class Api:
             kwargs["extensions"] = {"sni_hostname": self.auth.tls_server_name}
         auth_attempts = 0
         ssl_attempts = 0
+        transport_attempts = 0
         while True:
+            # An error raised in the caller's body arrives at `yield`, and is
+            # never retried: a second `yield` would break the context manager.
+            yielded = False
             try:
                 if stream:
                     assert self._session
@@ -266,13 +275,39 @@ class Api:
                             # https://github.com/encode/httpx/discussions/1856#discussioncomment-1316674
                             await response.aread()
                             response.raise_for_status()
+                        yielded = True
                         yield response
                 else:
                     assert self._session
                     response = await self._session.request(**kwargs)
                     if raise_for_status:
                         response.raise_for_status()
+                    yielded = True
                     yield response
+            except httpx.TransportError as e:
+                # Not a timeout, as client-go does not retry one: the caller
+                # chose how long a silent server may take, once.
+                if (
+                    not yielded
+                    and not stream
+                    and not isinstance(e, httpx.TimeoutException)
+                    and method in _RETRIED_METHODS
+                    and transport_attempts < TRANSPORT_RETRIES
+                ):
+                    transport_attempts += 1
+                    logger.debug(
+                        f"{type(e).__name__} on {method} {url}, retry {transport_attempts} of {TRANSPORT_RETRIES}"
+                    )
+                    # The same session: httpx drops a broken connection from
+                    # its pool, and a new session would close the requests
+                    # other tasks have in flight on this one.
+                    await anyio.sleep(0.5 * 2 ** (transport_attempts - 1))
+                    continue
+                if isinstance(e, httpx.TimeoutException):
+                    raise APITimeoutError(
+                        "Timeout while waiting for the Kubernetes API server"
+                    ) from e
+                raise
             except httpx.HTTPStatusError as e:
                 # If we get a 401 or 403 our credentials may have expired so we
                 # reauthenticate and try again a few times before giving up.
@@ -296,10 +331,6 @@ class Api:
                     continue
                 else:
                     raise
-            except httpx.TimeoutException as e:
-                raise APITimeoutError(
-                    "Timeout while waiting for the Kubernetes API server"
-                ) from e
             break
 
     @contextlib.asynccontextmanager
